@@ -65,6 +65,7 @@ translations = {
         'repte_total_time': "Temps total",
         'repte_restart': "🔄 Tornar a jugar",
         'repte_timeout': "⏰ S'ha acabat el temps!",
+        'bio_button': "ℹ️ Saber-ne més de {name}",
     },
     'en': {  # English
         'page_title': "MotoGuess",
@@ -111,6 +112,7 @@ translations = {
         'repte_total_time': "Total time",
         'repte_restart': "🔄 Play again",
         'repte_timeout': "⏰ Time is up!",
+        'bio_button': "ℹ️ Learn more about {name}",
     },
     'es': {  # Español
         'page_title': "MotoGuess",
@@ -157,6 +159,7 @@ translations = {
         'repte_total_time': "Tiempo total",
         'repte_restart': "🔄 Volver a jugar",
         'repte_timeout': "⏰ ¡Se ha acabado el tiempo!",
+        'bio_button': "ℹ️ Saber más sobre {name}",
     }
 }
 
@@ -220,6 +223,34 @@ pilots = pd.read_csv(BASE_DIR / "pilots.csv", sep=";")
 if len(pilots) == 0:
     st.error(translations[st.session_state.lang]['error_empty_csv'])
     st.stop()
+
+# -------------------------
+# Fitxes informatives dels pilots (bios.csv)
+# -------------------------
+@st.cache_data
+def carregar_bios():
+    ruta = BASE_DIR / "bios.csv"
+    if not ruta.exists():
+        return {}
+    df = pd.read_csv(ruta, sep=";")
+    return {int(fila["id"]): fila for _, fila in df.iterrows()}
+
+bios = carregar_bios()
+
+def mostrar_fitxa(pilot):
+    """Mostra un desplegable amb la descripció breu del pilot en l'idioma triat."""
+    fila = bios.get(int(pilot["id"]))
+    if fila is None:
+        return
+    text = fila.get(f"bio_{st.session_state.lang}")
+    if not isinstance(text, str) or not text.strip():
+        text = fila.get("bio_ca")
+    if not isinstance(text, str) or not text.strip():
+        return
+    with st.expander(
+        translations[st.session_state.lang]['bio_button'].format(name=pilot["name"])
+    ):
+        st.write(text)
 
 if "ordre_random" not in st.session_state:
     st.session_state.ordre_random = pilots.sample(frac=1).reset_index(drop=True)
@@ -429,8 +460,11 @@ with tab1:
         key="guess_dia"
     )
 
+    encertat_dia = False
+
     if guess:
         if normalitza(guess) == normalitza(pilot_dia["name"]):
+            encertat_dia = True
             st.success(
                 translations[st.session_state.lang]['success_message']
             )
@@ -444,11 +478,18 @@ with tab1:
         translations[st.session_state.lang]['show_answer_button'],
         key="mostrar_resposta_dia"
     ):
+        st.session_state.resposta_dia_revelada = True
+
+    if st.session_state.get("resposta_dia_revelada", False):
         st.info(
             translations[st.session_state.lang]['answer_reveal'].format(
                 name=pilot_dia["name"]
             )
         )
+
+    # Fitxa del pilot: només quan ja s'ha encertat o s'ha revelat la resposta
+    if encertat_dia or st.session_state.get("resposta_dia_revelada", False):
+        mostrar_fitxa(pilot_dia)
 
 # =====================================================
 # TAB 2 - REPTE 10/10
@@ -745,6 +786,9 @@ with tab2:
                     unsafe_allow_html=True
                 )
 
+            # Fitxa del pilot sota cada resultat
+            mostrar_fitxa(pilot)
+
         # ---------------------------------------------
         # TORNAR A JUGAR
         # ---------------------------------------------
@@ -796,6 +840,8 @@ with tab3:
         if "guess_random" in st.session_state:
             del st.session_state["guess_random"]
 
+        st.session_state.resposta_random_revelada = False
+
     if "pilot_random" in st.session_state:
 
         pilot = st.session_state.pilot_random
@@ -810,9 +856,12 @@ with tab3:
             key="guess_random"
         )
 
+        encertat_random = False
+
         if resposta:
 
             if normalitza(resposta) == normalitza(pilot["name"]):
+                encertat_random = True
                 st.success(
                     translations[st.session_state.lang]['practice_correct']
                 )
@@ -822,12 +871,19 @@ with tab3:
                 )
 
         if st.button(
-            "👀 Mostrar resposta",
+            translations[st.session_state.lang]['practice_show_answer'],
             key="mostrar_random"
         ):
+            st.session_state.resposta_random_revelada = True
+
+        if st.session_state.get("resposta_random_revelada", False):
             st.info(
                 translations[st.session_state.lang]['practice_answer'].format(
                 name=pilot["name"]
             )
         )
+
+        # Fitxa del pilot: només quan ja s'ha encertat o s'ha revelat la resposta
+        if encertat_random or st.session_state.get("resposta_random_revelada", False):
+            mostrar_fitxa(pilot)
 
