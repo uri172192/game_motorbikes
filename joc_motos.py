@@ -227,15 +227,30 @@ if len(pilots) == 0:
 # -------------------------
 # Fitxes informatives dels pilots (bios.csv)
 # -------------------------
+RUTA_BIOS = BASE_DIR / "bios.csv"
+
 @st.cache_data
-def carregar_bios():
-    ruta = BASE_DIR / "bios.csv"
-    if not ruta.exists():
+def carregar_bios(_versio):
+    # _versio és la data de modificació del fitxer: quan bios.csv canvia,
+    # la memòria cau es renova i es llegeixen les bios noves sense reiniciar l'app.
+    if not RUTA_BIOS.exists():
         return {}
-    df = pd.read_csv(ruta, sep=";")
+    df = pd.read_csv(RUTA_BIOS, sep=";")
     return {int(fila["id"]): fila for _, fila in df.iterrows()}
 
-bios = carregar_bios()
+bios = carregar_bios(RUTA_BIOS.stat().st_mtime if RUTA_BIOS.exists() else 0)
+
+
+def globus_un_cop(clau):
+    """Mostra els globus només la primera vegada per a cada clau.
+
+    Streamlit torna a executar tot el codi a cada interacció (i el temporitzador
+    del repte cada segon), així que sense aquest control els globus sortirien
+    contínuament un cop encertat el pilot del dia.
+    """
+    if not st.session_state.get(clau, False):
+        st.session_state[clau] = True
+        st.balloons()
 
 def mostrar_fitxa(pilot):
     """Mostra un desplegable amb la descripció breu del pilot en l'idioma triat."""
@@ -329,6 +344,7 @@ def iniciar_repte():
     st.session_state.repte_inici = time.time()
     st.session_state.repte_final = False
     st.session_state.repte_temps_final = None
+    st.session_state.repte_globus_mostrat = False
 
 
 def finalitzar_repte():
@@ -468,7 +484,7 @@ with tab1:
             st.success(
                 translations[st.session_state.lang]['success_message']
             )
-            st.balloons()
+            globus_un_cop(f"globus_dia_{dia_del_joc()}")
         else:
             st.error(
                 translations[st.session_state.lang]['error_wrong_guess']
@@ -716,6 +732,9 @@ with tab2:
         # AVÍS SI S'HA ACABAT EL TEMPS
         # ---------------------------------------------
 
+        if encerts == REPTE_TOTAL:
+            globus_un_cop("repte_globus_mostrat")
+
         if temps_final >= REPTE_TEMPS:
 
             st.warning(
@@ -841,6 +860,7 @@ with tab3:
             del st.session_state["guess_random"]
 
         st.session_state.resposta_random_revelada = False
+        st.session_state.globus_practica_mostrat = False
 
     if "pilot_random" in st.session_state:
 
@@ -865,6 +885,7 @@ with tab3:
                 st.success(
                     translations[st.session_state.lang]['practice_correct']
                 )
+                globus_un_cop("globus_practica_mostrat")
             else:
                 st.error(
                     translations[st.session_state.lang]['practice_wrong']
