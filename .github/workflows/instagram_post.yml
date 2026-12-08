@@ -1,31 +1,114 @@
 name: Instagram Post Bot
 
 on:
-  #workflow_dispatch:   # executa manualment (per provar)
   schedule:
-    - cron: "0 8 * * *"  # cada dia a les 08:00 UTC
-  workflow_dispatch:     # també manual
+    # 07:30 UTC = 08:30 a Barcelona a l'hivern i 09:30 a l'estiu,
+    # sempre després del canvi de pilot de les 08:00.
+    - cron: "30 7 * * *"
+  workflow_dispatch:
+    inputs:
+      forcar:
+        description: "Publica encara que avui ja s'hagi publicat"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # per penjar les imatges a la branca instagram-media
+
+concurrency:
+  group: instagram-post
+  cancel-in-progress: false
+
+env:
+  BRANCA_IMATGES: instagram-media
 
 jobs:
   post:
     runs-on: ubuntu-latest
-
     steps:
+      - name: Comprovar secrets
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: |
+          if [ -z "$IG_ACCESS_TOKEN" ]; then
+            echo "::error::Falta el secret IG_ACCESS_TOKEN. Mira INSTAGRAM.md."
+            exit 1
+          fi
+
       - name: Checkout repo
         uses: actions/checkout@v4
 
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
 
-      - name: Install dependencies
-        run: |
-          pip install -r requirements.txt
+      - name: Instal·lar dependències
+        run: pip install pandas requests "Pillow>=11.3"
 
-      - name: Run script
+      - name: Preparar imatges del dia
         env:
-          IG_USERNAME: ${{ secrets.IG_USERNAME }}
-          IG_PASSWORD: ${{ secrets.IG_PASSWORD }}
+          GAME_URL: ${{ vars.GAME_URL }}
+        run: python post_instagram.py preparar --sortida out
+
+      - name: Comprovar si avui ja s'ha publicat
+        id: estat
         run: |
-          python post_instagram.py
+          DIA=$(python -c "import json;print(json.load(open('out/dia.json'))['dia'])")
+          echo "dia=$DIA" >> "$GITHUB_OUTPUT"
+          ANTERIOR=""
+          if git fetch --depth=1 origin "$BRANCA_IMATGES" 2>/dev/null; then
+            ANTERIOR=$(git show FETCH_HEAD:publicat.txt 2>/dev/null || true)
+          fi
+          if [ "$ANTERIOR" = "$DIA" ] && [ "${{ inputs.forcar }}" != "true" ]; then
+            echo "Avui ($DIA) ja s'ha publicat. No fem res."
+            echo "saltar=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Penjar imatges a una URL pública
+        if: steps.estat.outputs.saltar != 'true'
+        run: |
+          cd out
+          git init -q -b "$BRANCA_IMATGES"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Imatges d'Instagram del ${{ steps.estat.outputs.dia }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:$BRANCA_IMATGES"
+          sleep 15  # dona temps perquè raw.githubusercontent.com les serveixi
+
+      - name: Publicar post i story
+        if: steps.estat.outputs.saltar != 'true'
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_BUSINESS_ID: ${{ secrets.IG_BUSINESS_ID }}
+        run: |
+          python post_instagram.py publicar --dir out \
+            --url-base "https://raw.githubusercontent.com/${{ github.repository }}/$BRANCA_IMATGES/"
+
+      - name: Marcar el dia com a publicat
+        if: steps.estat.outputs.saltar != 'true'
+        run: |
+          cd out
+          echo "${{ steps.estat.outputs.dia }}" > publicat.txt
+          git add publicat.txt
+          git commit -qm "Publicat el ${{ steps.estat.outputs.dia }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:$BRANCA_IMATGES"
+
+      - name: Renovar el token (caduca cada 60 dies)
+        if: always() && steps.estat.outcome == 'success'
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_PAT_SECRETS }}
+        run: |
+          FITXER="$RUNNER_TEMP/token_nou"
+          python post_instagram.py renovar-token --sortida "$FITXER"
+          if [ -s "$FITXER" ]; then
+            if [ -n "$GH_TOKEN" ]; then
+              gh secret set IG_ACCESS_TOKEN --repo "${{ github.repository }}" < "$FITXER"
+              echo "Secret IG_ACCESS_TOKEN actualitzat."
+            else
+              echo "::warning::Sense el secret GH_PAT_SECRETS el token no es desa: caldrà renovar-lo a mà cada 60 dies (mira INSTAGRAM.md)."
+            fi
+            rm -f "$FITXER"
+          fi

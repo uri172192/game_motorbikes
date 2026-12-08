@@ -1,105 +1,264 @@
-import pandas as pd
-from datetime import datetime, timedelta
-from pathlib import Path
-import random
+"""Bot d'Instagram: publica la foto del pilot del dia com a post i com a story.
+
+Fa servir l'API oficial d'Instagram (mai usuari i contrasenya).
+
+Ordres:
+  python post_instagram.py preparar  --sortida out/
+      Genera out/post-AAAA-MM-DD.jpg (4:5), out/story-AAAA-MM-DD.jpg (9:16)
+      i out/dia.json amb el dia i el pilot.
+  python post_instagram.py publicar  --url-base https://.../ --dir out/
+      Publica el post i la story a partir de les imatges ja penjades a url-base.
+  python post_instagram.py renovar-token --sortida fitxer
+      Renova el token de llarga durada (60 dies) i el desa al fitxer.
+
+Variables d'entorn:
+  IG_ACCESS_TOKEN  (obligatori) token d'accés.
+                   Si comença per "IG" és de l'API amb inici de sessió d'Instagram
+                   (graph.instagram.com). Si no, de l'API amb inici de sessió de
+                   Facebook (graph.facebook.com) i cal IG_BUSINESS_ID.
+  IG_BUSINESS_ID   (opcional amb tokens "IG") id del compte d'Instagram.
+  GAME_URL         (opcional) enllaç al joc, per al text i la story.
+"""
+import argparse
+import json
 import os
-from PIL import Image
+import sys
+import time
+from pathlib import Path
+
+import pandas as pd
 import requests
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+
+from pilot_del_dia import dia_del_joc, obtenir_pilot_del_dia
 
 BASE_DIR = Path(__file__).parent
+API_VERSION = "v25.0"
 
-ACCESS_TOKEN = os.getenv("IG_ACCESS_TOKEN")
-IG_BUSINESS_ID = os.getenv("IG_BUSINESS_ID")
+POST_MIDA = (1080, 1350)   # 4:5, el format vertical més gran que admet el feed
+STORY_MIDA = (1080, 1920)  # 9:16
 
-# -----------------------
-# Funcions del joc
-# -----------------------
-def dia_del_joc():
-    ara = datetime.now()
-    if ara.hour < 7:
-        ara -= timedelta(days=1)
-    return ara.date()
+VERMELL = (225, 30, 40)
+BLANC = (255, 255, 255)
 
-def obtenir_pilot_del_dia(pilots, dies_bloqueig=30):
-    avui = dia_del_joc()
-    seed_avui = avui.toordinal()
-    ultims = set()
-    
-    for i in range(1, dies_bloqueig + 1):
-        seed_passat = (avui - timedelta(days=i)).toordinal()
-        random.seed(seed_passat)
-        ultims.add(random.randint(0, len(pilots) - 1))
-
-    random.seed(seed_avui)
-
-    while True:
-        idx = random.randint(0, len(pilots) - 1)
-        if idx not in ultims:
-            return pilots.iloc[idx] 
 
 # -----------------------
-# Carregar dades
+# Imatges
 # -----------------------
-pilots = pd.read_csv(BASE_DIR / "pilots.csv", sep=";")
-pilot_dia = obtenir_pilot_del_dia(pilots)
+def _font(mida, negreta=True):
+    noms = (
+        ["DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
+        if negreta
+        else ["DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
+    )
+    for nom in noms:
+        try:
+            return ImageFont.truetype(nom, mida)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=mida)
 
-image_url = (
-    "https://uri172192.github.io/game_motorbikes/Fotos/"
-    + pilot_dia["image"]
-)
 
-print(image_url)
+def _text_centrat(draw, y, text, font, fill=BLANC, amplada=1080):
+    caixa = draw.textbbox((0, 0), text, font=font)
+    x = (amplada - (caixa[2] - caixa[0])) // 2
+    draw.text((x, y), text, font=font, fill=fill)
+    return y + (caixa[3] - caixa[1])
 
-# -----------------
 
-caption = f"""
-🏍️ RIDER OF THE DAY
+def _carregar_foto(cami):
+    # Algunes fotos són WEBP, PNG o AVIF amb extensió .jpg: les normalitzem a RGB.
+    foto = Image.open(cami)
+    foto = ImageOps.exif_transpose(foto)
+    if foto.mode in ("RGBA", "LA", "P"):
+        foto = foto.convert("RGBA")
+        fons = Image.new("RGB", foto.size, (0, 0, 0))
+        fons.paste(foto, mask=foto.split()[-1])
+        foto = fons
+    return foto.convert("RGB")
 
-Do you know which rider it is?
-👇 Comment below!
 
---------------------------
-🏍️ PILOT DEL DIA
+def _llenç(foto, mida, zona_foto):
+    """Fons amb la mateixa foto ampliada i difuminada, i la foto sencera al damunt."""
+    fons = ImageOps.fit(foto, mida, Image.LANCZOS)
+    fons = fons.filter(ImageFilter.GaussianBlur(40))
+    fons = ImageEnhance.Brightness(fons).enhance(0.45)
 
-Saps quin pilot és?
-👇 Respon als comentaris!
+    x0, y0, x1, y1 = zona_foto
+    capa = ImageOps.contain(foto, (x1 - x0, y1 - y0), Image.LANCZOS)
+    px = x0 + ((x1 - x0) - capa.width) // 2
+    py = y0 + ((y1 - y0) - capa.height) // 2
+    fons.paste(capa, (px, py))
+    return fons
 
---------------------------
-🏍️ PILOTO DEL DÍA
 
-¿Por quién es este piloto?
-👇 ¡Déjalo en comentarios!
+def generar_post(foto, dia):
+    w, h = POST_MIDA
+    img = _llenç(foto, POST_MIDA, (40, 210, w - 40, h - 150))
+    d = ImageDraw.Draw(img)
+    d.rectangle((0, 0, w, 170), fill=VERMELL)
+    y = _text_centrat(d, 30, "PILOT DEL DIA", _font(78))
+    _text_centrat(d, y + 22, "RIDER OF THE DAY  ·  PILOTO DEL DÍA", _font(32, False))
+    _text_centrat(d, h - 110, "Saps qui és?  Who is it?  ¿Quién es?", _font(40))
+    _text_centrat(d, h - 55, dia.strftime("%d/%m/%Y"), _font(28, False))
+    return img
 
-#MotoGP #SBK #moto #riders #motorbikes
-"""
 
-create_url = f"https://graph.facebook.com/v23.0/{IG_BUSINESS_ID}/media"
+def generar_story(foto, dia, game_url=None):
+    w, h = STORY_MIDA
+    img = _llenç(foto, STORY_MIDA, (40, 420, w - 40, 1420))
+    d = ImageDraw.Draw(img)
+    d.rectangle((0, 170, w, 370), fill=VERMELL)
+    y = _text_centrat(d, 200, "PILOT DEL DIA", _font(90))
+    _text_centrat(d, y + 25, dia.strftime("%d/%m/%Y"), _font(34, False))
+    y = _text_centrat(d, 1490, "Saps qui és?", _font(72))
+    y = _text_centrat(d, y + 30, "Respon al post del perfil!", _font(46, False))
+    if game_url:
+        y = _text_centrat(d, y + 70, "Juga cada dia:", _font(40))
+        _text_centrat(d, y + 20, game_url.replace("https://", ""), _font(34, False))
+    return img
 
-payload = {
-    "image_url": image_url,
-    "caption": caption,
-    "access_token": ACCESS_TOKEN,
-}
 
-response = requests.post(create_url, data=payload)
+def text_post(game_url=None):
+    joc = f"\n🎮 Play / Juga / Juega: {game_url}\n" if game_url else "\n🎮 Link in bio!\n"
+    return (
+        "🏍️ RIDER OF THE DAY\n\n"
+        "Do you know which rider it is?\n"
+        "👇 Comment below!\n\n"
+        "--------------------------\n"
+        "🏍️ PILOT DEL DIA\n\n"
+        "Saps quin pilot és?\n"
+        "👇 Respon als comentaris!\n\n"
+        "--------------------------\n"
+        "🏍️ PILOTO DEL DÍA\n\n"
+        "¿Sabes qué piloto es?\n"
+        "👇 ¡Déjalo en comentarios!\n"
+        f"{joc}\n"
+        "#MotoGP #SBK #moto #riders #motorbikes #PilotDelDia"
+    )
 
-print(response.text)
 
-response.raise_for_status()
+def preparar(sortida):
+    sortida = Path(sortida)
+    sortida.mkdir(parents=True, exist_ok=True)
+    game_url = os.getenv("GAME_URL") or None
 
-creation_id = response.json()["id"]
+    pilots = pd.read_csv(BASE_DIR / "pilots.csv", sep=";")
+    dia = dia_del_joc()
+    pilot = obtenir_pilot_del_dia(pilots, dia)
+    foto = _carregar_foto(BASE_DIR / "Fotos" / pilot["image"])
 
-publish_url = f"https://graph.facebook.com/v23.0/{IG_BUSINESS_ID}/media_publish"
+    post = f"post-{dia.isoformat()}.jpg"
+    story = f"story-{dia.isoformat()}.jpg"
+    generar_post(foto, dia).save(sortida / post, "JPEG", quality=92)
+    generar_story(foto, dia, game_url).save(sortida / story, "JPEG", quality=92)
 
-payload = {
-    "creation_id": creation_id,
-    "access_token": ACCESS_TOKEN,
-}
+    info = {
+        "dia": dia.isoformat(),
+        "pilot_id": int(pilot["id"]),
+        "post": post,
+        "story": story,
+        "caption": text_post(game_url),
+    }
+    (sortida / "dia.json").write_text(json.dumps(info, ensure_ascii=False, indent=2))
+    print(f"Dia {info['dia']}: imatges preparades a {sortida}")
 
-response = requests.post(publish_url, data=payload)
 
-print(response.text)
+# -----------------------
+# API d'Instagram
+# -----------------------
+class Instagram:
+    def __init__(self, token, ig_id=None):
+        self.token = token
+        if token.startswith("IG"):
+            self.host = "https://graph.instagram.com"
+            self.ig_id = ig_id or "me"
+        else:
+            if not ig_id:
+                sys.exit("Falta IG_BUSINESS_ID (obligatori amb tokens de Facebook).")
+            self.host = "https://graph.facebook.com"
+            self.ig_id = ig_id
 
-response.raise_for_status()
+    def _crida(self, metode, ruta, **params):
+        params["access_token"] = self.token
+        url = f"{self.host}/{API_VERSION}/{ruta}"
+        r = requests.request(metode, url, data=params if metode == "POST" else None,
+                             params=params if metode == "GET" else None, timeout=60)
+        if not r.ok:
+            # No mostrem mai el token: només l'error que retorna l'API.
+            print(f"Error {r.status_code} a {ruta}: {r.text}")
+            r.raise_for_status()
+        return r.json()
 
-print("Publicació feta correctament!")
+    def _espera(self, contenidor):
+        for _ in range(30):
+            estat = self._crida("GET", contenidor, fields="status_code,status")
+            codi = estat.get("status_code")
+            if codi == "FINISHED":
+                return
+            if codi in ("ERROR", "EXPIRED"):
+                sys.exit(f"Instagram no ha pogut processar la imatge: {estat}")
+            time.sleep(10)
+        sys.exit("Instagram ha trigat massa a processar la imatge.")
+
+    def publica(self, **params):
+        contenidor = self._crida("POST", f"{self.ig_id}/media", **params)["id"]
+        self._espera(contenidor)
+        return self._crida("POST", f"{self.ig_id}/media_publish", creation_id=contenidor)["id"]
+
+
+def publicar(url_base, directori):
+    token = os.getenv("IG_ACCESS_TOKEN")
+    if not token:
+        sys.exit("Falta el secret IG_ACCESS_TOKEN.")
+    ig = Instagram(token, os.getenv("IG_BUSINESS_ID") or None)
+    info = json.loads((Path(directori) / "dia.json").read_text())
+    url_base = url_base.rstrip("/") + "/"
+
+    post_id = ig.publica(image_url=url_base + info["post"], caption=info["caption"])
+    print(f"Post publicat: {post_id}")
+    story_id = ig.publica(image_url=url_base + info["story"], media_type="STORIES")
+    print(f"Story publicada: {story_id}")
+
+
+def renovar_token(sortida):
+    token = os.getenv("IG_ACCESS_TOKEN", "")
+    if not token.startswith("IG"):
+        print("El token no és de l'API amb inici de sessió d'Instagram: no cal renovar-lo aquí.")
+        return
+    r = requests.get(
+        "https://graph.instagram.com/refresh_access_token",
+        params={"grant_type": "ig_refresh_token", "access_token": token},
+        timeout=60,
+    )
+    if not r.ok:
+        # Un token de menys de 24 hores encara no es pot renovar: no és greu.
+        print(f"::warning::No s'ha pogut renovar el token: {r.text}")
+        return
+    dades = r.json()
+    nou = dades["access_token"]
+    print(f"::add-mask::{nou}")
+    Path(sortida).write_text(nou)
+    dies = int(dades.get("expires_in", 0)) // 86400
+    print(f"Token renovat. Caduca d'aquí a {dies} dies.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="ordre", required=True)
+    p = sub.add_parser("preparar")
+    p.add_argument("--sortida", default="out")
+    p = sub.add_parser("publicar")
+    p.add_argument("--url-base", required=True)
+    p.add_argument("--dir", default="out")
+    p = sub.add_parser("renovar-token")
+    p.add_argument("--sortida", required=True)
+    args = parser.parse_args()
+
+    if args.ordre == "preparar":
+        preparar(args.sortida)
+    elif args.ordre == "publicar":
+        publicar(args.url_base, args.dir)
+    else:
+        renovar_token(args.sortida)
