@@ -38,7 +38,7 @@ A GitHub: **Settings → Secrets and variables → Actions → New repository se
 
 `IG_BUSINESS_ID` no cal amb aquest mètode. Només és necessari si fas servir un token de Facebook (`EAA...`) en lloc d'un d'Instagram.
 
-Opcional, a la pestanya **Variables**: `GAME_URL` amb l'enllaç del joc (p. ex. l'adreça de Streamlit). Sortirà al text del post i a la story.
+L'enllaç del joc (https://motoguess.streamlit.app) surt al text del post i a la story. Per canviar-lo, crea la variable `GAME_URL` a la pestanya **Variables**.
 
 **No enganxis mai el token en un xat, un issue ni un fitxer del repo.**
 
