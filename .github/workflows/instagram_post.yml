@@ -48,7 +48,7 @@ jobs:
 
       - name: Preparar imatges del dia
         env:
-          GAME_URL: ${{ vars.GAME_URL }}
+          GAME_URL: ${{ vars.GAME_URL || 'https://motoguess.streamlit.app' }}
         run: python post_instagram.py preparar --sortida out
 
       - name: Comprovar si avui ja s'ha publicat
