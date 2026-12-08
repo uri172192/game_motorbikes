@@ -186,13 +186,7 @@ st.session_state.lang = translations[st.session_state.lang]['language_options'][
 # -------------------------
 # Funcions
 # -------------------------
-from zoneinfo import ZoneInfo
-
-def dia_del_joc():
-    ara = datetime.now(ZoneInfo("Europe/Madrid"))
-    if ara.hour < 8:
-        ara -= timedelta(days=1)
-    return ara.date()
+from pilot_del_dia import dia_del_joc, obtenir_pilot_del_dia
 
 def normalitza(text):
     text = text.lower().strip()
@@ -273,27 +267,6 @@ if "ordre_random" not in st.session_state:
 if "index_random" not in st.session_state:
     st.session_state.index_random = 0
 
-def obtenir_pilot_del_dia(pilots):
-    avui = dia_del_joc()
-
-    n = len(pilots)
-
-    data_inici = datetime(2025, 12, 24).date()
-    dies_passats = (avui - data_inici).days
-
-    cicle = dies_passats // n
-    posicio = dies_passats % n
-
-    seed = int(hashlib.sha256(f"pilot-{cicle}".encode()).hexdigest(), 16)
-
-    rng = random.Random(seed)
-
-    ids = pilots["id"].tolist()
-    rng.shuffle(ids)
-
-    id_pilot = ids[posicio]
-
-    return pilots[pilots["id"] == id_pilot].iloc[0]
 pilot_dia = obtenir_pilot_del_dia(pilots)
 
 def obtenir_pilot_random():

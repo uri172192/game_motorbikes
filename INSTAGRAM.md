@@ -1,0 +1,68 @@
+# Publicació automàtica a Instagram
+
+Cada dia a les 08:30 (09:30 a l'estiu) el workflow **Instagram Post Bot**:
+
+1. Calcula el pilot del dia amb la mateixa lògica que el joc (`pilot_del_dia.py`).
+2. Genera dues imatges JPEG a partir de la foto: un post 4:5 (1080×1350) i una story 9:16 (1080×1920).
+3. Les penja a la branca `instagram-media` perquè tinguin una URL pública.
+4. Publica el post (amb el text en anglès, català i castellà) i la story.
+5. Renova el token d'accés perquè no caduqui.
+
+Només fa servir l'API oficial d'Instagram. No cal (ni s'ha de) guardar l'usuari i la contrasenya enlloc.
+
+## Configuració (un sol cop)
+
+### 1. Compte professional
+
+A l'app d'Instagram, amb el compte de motos: **Configuració → Tipus de compte i eines → Canvia a compte professional** (Creador o Empresa). Ha de ser un compte **públic**. Amb aquest mètode no cal cap pàgina de Facebook.
+
+### 2. App de Meta
+
+1. Entra a <https://developers.facebook.com/apps> amb el teu Facebook i fes **Crear app**.
+2. Tipus de cas d'ús: **Altres** → tipus d'app: **Empresa (Business)** → posa-li un nom (p. ex. `MotoGuess bot`).
+3. Al tauler de l'app, busca el producte **Instagram** i fes **Configurar**. S'afegeix "Configuració de l'API amb inici de sessió d'Instagram".
+4. A l'apartat **Generar tokens d'accés**, fes **Afegir compte** i inicia sessió amb el compte de motos. Accepta els permisos (com a mínim `instagram_business_basic` i `instagram_business_content_publish`).
+   - Si Instagram et diu que el compte ha d'acceptar una invitació: a l'app d'Instagram, **Configuració → Apps i llocs web → Invitacions de provador** i accepta-la.
+5. Al costat del compte, fes **Generar token** i copia'l. És un token de llarga durada (60 dies) i comença per `IG`.
+
+L'app pot quedar en mode desenvolupament: per publicar al teu propi compte no cal la revisió de Meta.
+
+### 3. Secrets del repositori
+
+A GitHub: **Settings → Secrets and variables → Actions → New repository secret**.
+
+| Secret | Valor |
+|---|---|
+| `IG_ACCESS_TOKEN` | El token del pas anterior. |
+| `GH_PAT_SECRETS` | (Recomanat) Un token de GitHub perquè el bot pugui desar el token d'Instagram renovat. Mira el pas 4. |
+
+`IG_BUSINESS_ID` no cal amb aquest mètode. Només és necessari si fas servir un token de Facebook (`EAA...`) en lloc d'un d'Instagram.
+
+Opcional, a la pestanya **Variables**: `GAME_URL` amb l'enllaç del joc (p. ex. l'adreça de Streamlit). Sortirà al text del post i a la story.
+
+**No enganxis mai el token en un xat, un issue ni un fitxer del repo.**
+
+### 4. Renovació automàtica del token
+
+El token d'Instagram caduca als 60 dies si no es renova. El workflow el renova cada dia, però per desar el nou valor necessita permís per escriure secrets:
+
+1. <https://github.com/settings/personal-access-tokens/new> (fine-grained token).
+2. Repository access: **Only select repositories → game_motorbikes**.
+3. Permissions → Repository permissions → **Secrets: Read and write**.
+4. Caducitat: la més llarga que vulguis (fins a 1 any).
+5. Desa'l com a secret `GH_PAT_SECRETS`.
+
+Sense aquest secret tot funciona igual, però cada 60 dies hauràs de generar un token nou (pas 2.5) i substituir `IG_ACCESS_TOKEN`.
+
+### 5. Activar el workflow
+
+El workflow estava desactivat. A **Actions → Instagram Post Bot → Enable workflow**. Per provar-lo sense esperar a l'endemà: **Run workflow**. Si avui ja s'ha publicat, no torna a publicar, tret que marquis *Publica encara que avui ja s'hagi publicat*.
+
+## Provar les imatges en local
+
+```bash
+pip install -r requirements.txt
+python post_instagram.py preparar --sortida out
+```
+
+Les imatges queden a `out/`.

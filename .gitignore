@@ -1,0 +1,8 @@
+# Sessions i credencials: no s'han de pujar mai al repo
+session.json
+*.session
+.env
+
+# Sortida del bot d'Instagram
+out/
+__pycache__/
