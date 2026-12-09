@@ -4,7 +4,12 @@ on:
   schedule:
     # 07:30 UTC = 08:30 a Barcelona a l'hivern i 09:30 a l'estiu,
     # sempre després del canvi de pilot de les 08:00.
+    # GitHub de vegades se salta execucions programades, així que hi ha
+    # intents de reserva: si el dia ja s'ha publicat, no fan res.
     - cron: "30 7 * * *"
+    - cron: "17 9 * * *"
+    - cron: "43 11 * * *"
+    - cron: "11 15 * * *"
   workflow_dispatch:
     inputs:
       forcar:
