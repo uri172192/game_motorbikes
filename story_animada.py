@@ -7,46 +7,17 @@ L'últim fotograma també serveix com a story en imatge fixa si el vídeo falla.
 import shutil
 import subprocess
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+from PIL import Image
+
+import estil
 
 AMPLADA, ALCADA = 1080, 1920
 FPS = 30
 DURADA = 9.0  # segons
 
-VERMELL = (225, 30, 40)
-BLANC = (255, 255, 255)
-GROC = (255, 205, 60)
-GRIS = (215, 215, 215)
-
 # Instagram tapa uns 250 px a dalt i a baix (perfil i caixa de resposta):
 # tot el contingut queda dins la zona segura.
-ZONA_FOTO = (40, 545, AMPLADA - 40, 1195)
-
-
-def _font(mida, negreta=True):
-    noms = (
-        ["DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
-        if negreta
-        else ["DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
-    )
-    for nom in noms:
-        try:
-            return ImageFont.truetype(nom, mida)
-        except OSError:
-            continue
-    return ImageFont.load_default(size=mida)
-
-
-def _capa_text(text, font, color=BLANC, ombra=True):
-    """Text sobre una capa transparent, amb una ombra suau perquè es llegeixi bé."""
-    caixa = font.getbbox(text)
-    w, h = caixa[2] - caixa[0] + 16, caixa[3] - caixa[1] + 16
-    capa = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(capa)
-    if ombra:
-        d.text((8 - caixa[0] + 3, 8 - caixa[1] + 3), text, font=font, fill=(0, 0, 0, 160))
-    d.text((8 - caixa[0], 8 - caixa[1]), text, font=font, fill=color)
-    return capa
+ZONA_FOTO = (50, 545, AMPLADA - 50, 1205)
 
 
 # Corbes d'animació
@@ -66,12 +37,12 @@ def _ease_out_back(p, s=1.6):
 
 
 class Element:
-    """Una capa que apareix entre t0 i t1 amb un efecte."""
+    """Una capa centrada a y_centre que apareix entre t0 i t1 amb un efecte."""
 
-    def __init__(self, capa, y, t0, t1, efecte="puja", x=None):
+    def __init__(self, capa, y_centre, t0, t1, efecte="puja"):
         self.capa = capa
-        self.x = (AMPLADA - capa.width) // 2 if x is None else x
-        self.y = y
+        self.x = (AMPLADA - capa.width) // 2
+        self.y = int(y_centre - capa.height / 2)
         self.t0, self.t1 = t0, t1
         self.efecte = efecte
 
@@ -84,10 +55,11 @@ class Element:
             y += int(70 * (1 - _ease_out_cubic(p)))
         elif self.efecte == "esquerra":
             x -= int(AMPLADA * (1 - _ease_out_cubic(p)))
-        elif self.efecte == "zoom":
-            # entra amb rebot i després s'acosta molt lentament (efecte Ken Burns)
+        elif self.efecte in ("zoom", "pop"):
             escala = 0.55 + 0.45 * _ease_out_back(p)
-            escala *= 1 + 0.04 * _pas(t, self.t1, DURADA)
+            if self.efecte == "zoom":
+                # després d'entrar, la foto s'acosta molt lentament (efecte Ken Burns)
+                escala *= 1 + 0.03 * _pas(t, self.t1, DURADA)
             w, h = max(1, int(capa.width * escala)), max(1, int(capa.height * escala))
             capa = capa.resize((w, h), Image.BILINEAR)
             x = self.x + (self.capa.width - w) // 2
@@ -99,43 +71,22 @@ class Element:
         llenç.alpha_composite(capa, (x, y))
 
 
-def _fons(foto):
-    fons = ImageOps.fit(foto, (AMPLADA, ALCADA), Image.LANCZOS)
-    fons = fons.filter(ImageFilter.GaussianBlur(40))
-    fons = ImageEnhance.Brightness(fons).enhance(0.4)
-    return fons.convert("RGBA")
-
-
 def _escena(foto, dia, game_url):
     """Llista d'elements, en l'ordre en què apareixen."""
-    elements = []
-
-    banda = Image.new("RGBA", (AMPLADA, 220), VERMELL + (255,))
-    elements.append(Element(banda, 250, 0.2, 0.8, "esquerra", x=0))
-    elements.append(Element(_capa_text("PILOT DEL DIA", _font(96), ombra=False), 268, 0.6, 1.0))
-    elements.append(Element(_capa_text("RIDER OF THE DAY", _font(46, False), ombra=False), 388, 0.8, 1.2))
-    elements.append(Element(_capa_text(dia.strftime("%d/%m/%Y"), _font(34, False), GRIS), 490, 1.0, 1.4))
-
     x0, y0, x1, y1 = ZONA_FOTO
-    capa_foto = ImageOps.contain(foto, (x1 - x0, y1 - y0), Image.LANCZOS).convert("RGBA")
-    marc = Image.new("RGBA", (capa_foto.width + 12, capa_foto.height + 12), BLANC + (255,))
-    marc.alpha_composite(capa_foto, (6, 6))
-    elements.append(Element(
-        marc, y0 + ((y1 - y0) - marc.height) // 2, 1.2, 2.0, "zoom",
-        x=x0 + ((x1 - x0) - marc.width) // 2 - 6,
-    ))
-
-    elements.append(Element(_capa_text("Saps qui és?", _font(84)), 1235, 2.3, 2.8))
-    elements.append(Element(_capa_text("Who is it?", _font(64), GROC), 1338, 2.7, 3.2))
-    elements.append(Element(_capa_text("Respon al post del perfil!", _font(42, False)), 1435, 3.5, 4.0))
-    elements.append(Element(_capa_text("Answer on our latest post!", _font(38, False), GRIS), 1490, 3.8, 4.3))
+    e = [
+        Element(estil.capa_placa(AMPLADA - 80, 200, "PILOT DEL DIA", "RIDER OF THE DAY"), 350, 0.2, 0.8, "esquerra"),
+        Element(estil.capa_text(dia.strftime("%d/%m/%Y"), estil.text(38), estil.NEGRE), 495, 0.9, 1.3),
+        Element(estil.capa_foto(foto, x1 - x0, y1 - y0), (y0 + y1) / 2, 1.2, 2.0, "zoom"),
+        Element(estil.capa_text("SAPS QUI ÉS?", estil.titol(92), estil.NEGRE), 1290, 2.3, 2.8, "pop"),
+        Element(estil.capa_text("WHO IS IT?", estil.text(72), estil.VERMELL), 1385, 2.7, 3.2),
+        Element(estil.capa_text("Respon al post del perfil!", estil.text(42, False), estil.NEGRE), 1460, 3.5, 4.0),
+        Element(estil.capa_text("Answer on our latest post!", estil.text(42, False), estil.NEGRE), 1508, 3.8, 4.3),
+    ]
     if game_url:
-        elements.append(Element(_capa_text("Juga cada dia  ·  Play every day", _font(38)), 1560, 4.6, 5.1))
-        elements.append(Element(
-            _capa_text(game_url.replace("https://", "").rstrip("/"), _font(36, False), GROC),
-            1612, 4.9, 5.4,
-        ))
-    return elements
+        url = game_url.replace("https://", "").rstrip("/")
+        e.append(Element(estil.capa_pastilla(840, 80, f"JUGA · PLAY   {url}"), 1600, 4.6, 5.2, "pop"))
+    return e
 
 
 def _fotograma(fons, elements, t):
@@ -150,13 +101,13 @@ def _fotograma(fons, elements, t):
 
 def generar_story_imatge(foto, dia, game_url=None):
     """L'últim fotograma de l'animació, com a imatge fixa."""
-    return _fotograma(_fons(foto), _escena(foto, dia, game_url), DURADA)
+    return _fotograma(estil.fons((AMPLADA, ALCADA)), _escena(foto, dia, game_url), DURADA)
 
 
 def generar_story_video(foto, dia, cami_mp4, game_url=None):
     if not shutil.which("ffmpeg"):
         raise RuntimeError("No hi ha ffmpeg instal·lat")
-    fons = _fons(foto)
+    fons = estil.fons((AMPLADA, ALCADA))
     elements = _escena(foto, dia, game_url)
     ordre = [
         "ffmpeg", "-y", "-loglevel", "error",

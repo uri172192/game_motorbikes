@@ -28,7 +28,9 @@ from pathlib import Path
 
 import pandas as pd
 import requests
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageOps
+
+import estil
 
 from pilot_del_dia import dia_del_joc, obtenir_pilot_del_dia
 from story_animada import generar_story_imatge, generar_story_video
@@ -39,34 +41,11 @@ API_VERSION = "v25.0"
 POST_MIDA = (1080, 1350)   # 4:5, el format vertical més gran que admet el feed
 STORY_MIDA = (1080, 1920)  # 9:16
 
-VERMELL = (225, 30, 40)
-BLANC = (255, 255, 255)
 
 
 # -----------------------
 # Imatges
 # -----------------------
-def _font(mida, negreta=True):
-    noms = (
-        ["DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
-        if negreta
-        else ["DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
-    )
-    for nom in noms:
-        try:
-            return ImageFont.truetype(nom, mida)
-        except OSError:
-            continue
-    return ImageFont.load_default(size=mida)
-
-
-def _text_centrat(draw, y, text, font, fill=BLANC, amplada=1080):
-    caixa = draw.textbbox((0, 0), text, font=font)
-    x = (amplada - (caixa[2] - caixa[0])) // 2
-    draw.text((x, y), text, font=font, fill=fill)
-    return y + (caixa[3] - caixa[1])
-
-
 def _carregar_foto(cami):
     # Algunes fotos són WEBP, PNG o AVIF amb extensió .jpg: les normalitzem a RGB.
     foto = Image.open(cami)
@@ -79,30 +58,16 @@ def _carregar_foto(cami):
     return foto.convert("RGB")
 
 
-def _llenç(foto, mida, zona_foto):
-    """Fons amb la mateixa foto ampliada i difuminada, i la foto sencera al damunt."""
-    fons = ImageOps.fit(foto, mida, Image.LANCZOS)
-    fons = fons.filter(ImageFilter.GaussianBlur(40))
-    fons = ImageEnhance.Brightness(fons).enhance(0.45)
-
-    x0, y0, x1, y1 = zona_foto
-    capa = ImageOps.contain(foto, (x1 - x0, y1 - y0), Image.LANCZOS)
-    px = x0 + ((x1 - x0) - capa.width) // 2
-    py = y0 + ((y1 - y0) - capa.height) // 2
-    fons.paste(capa, (px, py))
-    return fons
-
-
 def generar_post(foto, dia):
+    """Post 4:5 amb l'estil dorsal (fons groc, caixes negres)."""
     w, h = POST_MIDA
-    img = _llenç(foto, POST_MIDA, (40, 210, w - 40, h - 150))
-    d = ImageDraw.Draw(img)
-    d.rectangle((0, 0, w, 170), fill=VERMELL)
-    y = _text_centrat(d, 30, "PILOT DEL DIA", _font(78))
-    _text_centrat(d, y + 22, "RIDER OF THE DAY  ·  PILOTO DEL DÍA", _font(32, False))
-    _text_centrat(d, h - 110, "Saps qui és?  Who is it?  ¿Quién es?", _font(40))
-    _text_centrat(d, h - 55, dia.strftime("%d/%m/%Y"), _font(28, False))
-    return img
+    img = estil.fons(POST_MIDA)
+    img.alpha_composite(estil.capa_placa(w - 80, 190, "PILOT DEL DIA", "RIDER OF THE DAY"), (40, 40))
+    estil.centra(img, estil.capa_foto(foto, w - 100, 690), 270 + 690 / 2)
+    estil.centra(img, estil.capa_text("SAPS QUI ÉS?", estil.titol(88), estil.NEGRE), 1060)
+    estil.centra(img, estil.capa_text("WHO IS IT?", estil.text(68), estil.VERMELL), 1150)
+    estil.centra(img, estil.capa_text(dia.strftime("%d/%m/%Y"), estil.text(38), estil.NEGRE), 1275)
+    return img.convert("RGB")
 
 
 def text_post(game_url=None):

@@ -3,7 +3,7 @@
 Cada dia a les 08:30 (09:30 a l'estiu) el workflow **Instagram Post Bot**:
 
 1. Calcula el pilot del dia amb la mateixa lògica que el joc (`pilot_del_dia.py`).
-2. Genera el post (imatge 4:5, 1080×1350) i la story animada (vídeo 9:16 de 9 segons, en català i anglès, on els elements apareixen un darrere l'altre). Si el vídeo falla, publica la story com a imatge fixa.
+2. Genera el post (imatge 4:5, 1080×1350) i la story animada (vídeo 9:16 de 9 segons, en català i anglès, on els elements apareixen un darrere l'altre), amb l'estil "dorsal" groc i negre (fonts Bungee i Rajdhani, a `fonts/`). Si el vídeo falla, publica la story com a imatge fixa.
 3. Les penja a la branca `instagram-media` perquè tinguin una URL pública.
 4. Publica el post (amb el text en anglès, català i castellà) i la story.
 5. Renova el token d'accés perquè no caduqui.
