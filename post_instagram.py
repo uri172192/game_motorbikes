@@ -4,8 +4,8 @@ Fa servir l'API oficial d'Instagram (mai usuari i contrasenya).
 
 Ordres:
   python post_instagram.py preparar  --sortida out/
-      Genera out/post-AAAA-MM-DD.jpg (4:5), out/story-AAAA-MM-DD.jpg (9:16)
-      i out/dia.json amb el dia i el pilot.
+      Genera out/post-AAAA-MM-DD.jpg (4:5), la story animada out/story-AAAA-MM-DD.mp4,
+      una story fixa de reserva out/story-AAAA-MM-DD.jpg (9:16) i out/dia.json.
   python post_instagram.py publicar  --url-base https://.../ --dir out/
       Publica el post i la story a partir de les imatges ja penjades a url-base.
   python post_instagram.py renovar-token --sortida fitxer
@@ -31,6 +31,7 @@ import requests
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from pilot_del_dia import dia_del_joc, obtenir_pilot_del_dia
+from story_animada import generar_story_imatge, generar_story_video
 
 BASE_DIR = Path(__file__).parent
 API_VERSION = "v25.0"
@@ -104,21 +105,6 @@ def generar_post(foto, dia):
     return img
 
 
-def generar_story(foto, dia, game_url=None):
-    w, h = STORY_MIDA
-    img = _llenç(foto, STORY_MIDA, (40, 420, w - 40, 1420))
-    d = ImageDraw.Draw(img)
-    d.rectangle((0, 170, w, 370), fill=VERMELL)
-    y = _text_centrat(d, 200, "PILOT DEL DIA", _font(90))
-    _text_centrat(d, y + 25, dia.strftime("%d/%m/%Y"), _font(34, False))
-    y = _text_centrat(d, 1490, "Saps qui és?", _font(72))
-    y = _text_centrat(d, y + 30, "Respon al post del perfil!", _font(46, False))
-    if game_url:
-        y = _text_centrat(d, y + 70, "Juga cada dia:", _font(40))
-        _text_centrat(d, y + 20, game_url.replace("https://", ""), _font(34, False))
-    return img
-
-
 def text_post(game_url=None):
     joc = f"\n🎮 Play / Juga / Juega: {game_url}\n" if game_url else "\n🎮 Link in bio!\n"
     return (
@@ -151,13 +137,22 @@ def preparar(sortida):
     post = f"post-{dia.isoformat()}.jpg"
     story = f"story-{dia.isoformat()}.jpg"
     generar_post(foto, dia).save(sortida / post, "JPEG", quality=92)
-    generar_story(foto, dia, game_url).save(sortida / story, "JPEG", quality=92)
+    generar_story_imatge(foto, dia, game_url).save(sortida / story, "JPEG", quality=92)
+
+    # Story animada (vídeo). Si no es pot generar, es publicarà la imatge fixa.
+    story_video = f"story-{dia.isoformat()}.mp4"
+    try:
+        generar_story_video(foto, dia, sortida / story_video, game_url)
+    except Exception as e:
+        print(f"::warning::No s'ha pogut generar la story animada: {e}")
+        story_video = None
 
     info = {
         "dia": dia.isoformat(),
         "pilot_id": int(pilot["id"]),
         "post": post,
         "story": story,
+        "story_video": story_video,
         "caption": text_post(game_url),
     }
     (sortida / "dia.json").write_text(json.dumps(info, ensure_ascii=False, indent=2))
@@ -167,6 +162,10 @@ def preparar(sortida):
 # -----------------------
 # API d'Instagram
 # -----------------------
+class ErrorInstagram(Exception):
+    pass
+
+
 class Instagram:
     def __init__(self, token, ig_id=None):
         self.token = token
@@ -191,15 +190,31 @@ class Instagram:
         return r.json()
 
     def _espera(self, contenidor):
-        for _ in range(30):
+        for _ in range(36):
             estat = self._crida("GET", contenidor, fields="status_code,status")
             codi = estat.get("status_code")
             if codi == "FINISHED":
                 return
             if codi in ("ERROR", "EXPIRED"):
-                sys.exit(f"Instagram no ha pogut processar la imatge: {estat}")
+                raise ErrorInstagram(f"Instagram no ha pogut processar el contingut: {estat}")
             time.sleep(10)
-        sys.exit("Instagram ha trigat massa a processar la imatge.")
+        raise ErrorInstagram("Instagram ha trigat massa a processar el contingut.")
+
+    def publica_video_local(self, cami, **params):
+        """Penja un vídeo directament (sense URL pública) i el publica."""
+        contenidor = self._crida("POST", f"{self.ig_id}/media", upload_type="resumable", **params)["id"]
+        dades = Path(cami).read_bytes()
+        r = requests.post(
+            f"https://rupload.facebook.com/ig-api-upload/{API_VERSION}/{contenidor}",
+            headers={"Authorization": f"OAuth {self.token}", "offset": "0",
+                     "file_size": str(len(dades))},
+            data=dades, timeout=300,
+        )
+        if not r.ok:
+            print(f"Error {r.status_code} penjant el vídeo: {r.text}")
+            r.raise_for_status()
+        self._espera(contenidor)
+        return self._crida("POST", f"{self.ig_id}/media_publish", creation_id=contenidor)["id"]
 
     def publica(self, **params):
         contenidor = self._crida("POST", f"{self.ig_id}/media", **params)["id"]
@@ -217,6 +232,17 @@ def publicar(url_base, directori):
 
     post_id = ig.publica(image_url=url_base + info["post"], caption=info["caption"])
     print(f"Post publicat: {post_id}")
+    if info.get("story_video"):
+        try:
+            if ig.host == "https://graph.facebook.com":
+                story_id = ig.publica_video_local(Path(directori) / info["story_video"],
+                                                  media_type="STORIES")
+            else:
+                story_id = ig.publica(video_url=url_base + info["story_video"], media_type="STORIES")
+            print(f"Story animada publicada: {story_id}")
+            return
+        except (ErrorInstagram, requests.HTTPError) as e:
+            print(f"::warning::La story animada ha fallat ({e}). Publico la imatge fixa.")
     story_id = ig.publica(image_url=url_base + info["story"], media_type="STORIES")
     print(f"Story publicada: {story_id}")
 
