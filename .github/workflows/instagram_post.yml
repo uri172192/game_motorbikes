@@ -2,14 +2,13 @@ name: Instagram Post Bot
 
 on:
   schedule:
-    # 07:30 UTC = 08:30 a Barcelona a l'hivern i 09:30 a l'estiu,
-    # sempre després del canvi de pilot de les 08:00.
-    # GitHub de vegades se salta execucions programades, així que hi ha
-    # intents de reserva: si el dia ja s'ha publicat, no fan res.
+    # El pilot canvia a les 08:00 de Barcelona. GitHub llança les execucions
+    # programades amb molt de retard (o se les salta) en repos amb poca
+    # activitat, així que n'hi ha una cada hora de 07:00 a 22:00 UTC.
+    # Només la primera que arriba cada dia publica: les altres veuen que el dia
+    # ja està publicat i acaben en pocs segons.
     - cron: "30 7 * * *"
-    - cron: "17 9 * * *"
-    - cron: "43 11 * * *"
-    - cron: "11 15 * * *"
+    - cron: "7 8-22 * * *"
   workflow_dispatch:
     inputs:
       forcar:
@@ -48,20 +47,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Instal·lar dependències
-        run: |
-          pip install pandas requests "Pillow>=11.3"
-          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
-
-      - name: Preparar imatges del dia
-        env:
-          GAME_URL: ${{ vars.GAME_URL || 'https://motoguess.streamlit.app' }}
-        run: python post_instagram.py preparar --sortida out
-
       - name: Comprovar si avui ja s'ha publicat
         id: estat
         run: |
-          DIA=$(python -c "import json;print(json.load(open('out/dia.json'))['dia'])")
+          DIA=$(python -c "from pilot_del_dia import dia_del_joc; print(dia_del_joc())")
           echo "dia=$DIA" >> "$GITHUB_OUTPUT"
           ANTERIOR=""
           if git fetch --depth=1 origin "$BRANCA_IMATGES" 2>/dev/null; then
@@ -71,6 +60,18 @@ jobs:
             echo "Avui ($DIA) ja s'ha publicat. No fem res."
             echo "saltar=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Instal·lar dependències
+        if: steps.estat.outputs.saltar != 'true'
+        run: |
+          pip install pandas requests "Pillow>=11.3"
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+
+      - name: Preparar imatges del dia
+        if: steps.estat.outputs.saltar != 'true'
+        env:
+          GAME_URL: ${{ vars.GAME_URL || 'https://motoguess.streamlit.app' }}
+        run: python post_instagram.py preparar --sortida out
 
       - name: Penjar imatges a una URL pública
         if: steps.estat.outputs.saltar != 'true'
@@ -103,7 +104,7 @@ jobs:
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:$BRANCA_IMATGES"
 
       - name: Renovar el token (caduca cada 60 dies)
-        if: always() && steps.estat.outcome == 'success'
+        if: always() && steps.estat.outcome == 'success' && steps.estat.outputs.saltar != 'true'
         env:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           GH_TOKEN: ${{ secrets.GH_PAT_SECRETS }}
