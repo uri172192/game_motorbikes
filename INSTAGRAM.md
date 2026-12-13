@@ -58,6 +58,33 @@ Sense aquest secret tot funciona igual, però cada 60 dies hauràs de generar un
 
 El workflow estava desactivat. A **Actions → Instagram Post Bot → Enable workflow**. Per provar-lo sense esperar a l'endemà: **Run workflow**. Si avui ja s'ha publicat, no torna a publicar, tret que marquis *Publica encara que avui ja s'hagi publicat*.
 
+### 6. Cron extern perquè s'executi cada dia (recomanat)
+
+GitHub llança les execucions programades amb hores de retard o se les salta (el 12/12 no en va llançar cap fins a les 00:17 de l'endemà). Per assegurar la publicació cada matí, un servei extern gratuït llança el workflow per l'API. Les execucions programades de GitHub es queden com a reserva: si el dia ja està publicat, no tornen a publicar.
+
+**Token per llançar el workflow**
+
+1. <https://github.com/settings/personal-access-tokens/new> (fine-grained token).
+2. Repository access: **Only select repositories → game_motorbikes**.
+3. Permissions → Repository permissions → **Actions: Read and write**.
+4. Caducitat: la més llarga que vulguis (fins a 1 any). Apunta't quan caduca.
+
+**Feina a cron-job.org**
+
+1. Crea un compte a <https://cron-job.org> i fes **Create cronjob**.
+2. URL: `https://api.github.com/repos/uri172192/game_motorbikes/actions/workflows/instagram_post.yml/dispatches`
+3. Execution schedule: **Every day at 08:05**, amb la zona horària **Europe/Madrid** (al teu perfil o a la mateixa feina).
+4. Pestanya **Advanced**:
+   - Request method: **POST**
+   - Headers:
+     - `Authorization: Bearer <el token>`
+     - `Accept: application/vnd.github+json`
+     - `X-GitHub-Api-Version: 2022-11-28`
+   - Request body: `{"ref":"main"}`
+5. Desa i prem **Test run**: ha de tornar **204**. Un 401 vol dir token incorrecte; un 403 o 404, que al token li falta el permís *Actions*.
+
+Si vols una segona oportunitat per si GitHub falla, crea una altra feina igual a les 09:05: si el dia ja està publicat, acaba en pocs segons sense publicar res.
+
 ## Provar les imatges en local
 
 ```bash
