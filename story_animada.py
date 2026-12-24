@@ -104,28 +104,41 @@ def generar_story_imatge(foto, dia, game_url=None):
     return _fotograma(estil.fons((AMPLADA, ALCADA)), _escena(foto, dia, game_url), DURADA)
 
 
-def generar_story_video(foto, dia, cami_mp4, game_url=None):
+def codifica_mp4(fotogrames, cami_mp4, fps, cami_so=None):
+    """Converteix imatges RGB de 1080x1920 en un MP4 amb el format que demana Instagram.
+
+    Sense cami_so, la pista d'àudio va en silenci.
+    """
     if not shutil.which("ffmpeg"):
         raise RuntimeError("No hi ha ffmpeg instal·lat")
-    fons = estil.fons((AMPLADA, ALCADA))
-    elements = _escena(foto, dia, game_url)
+    if cami_so:
+        so = ["-i", str(cami_so)]
+    else:
+        so = ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
     ordre = [
         "ffmpeg", "-y", "-loglevel", "error",
-        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{AMPLADA}x{ALCADA}", "-r", str(FPS),
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{AMPLADA}x{ALCADA}", "-r", str(fps),
         "-i", "-",
-        "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+        *so,
         "-shortest",
         "-c:v", "libx264", "-profile:v", "high", "-pix_fmt", "yuv420p",
-        "-preset", "medium", "-crf", "20", "-g", str(FPS), "-bf", "0",
-        "-c:a", "aac", "-b:a", "128k",
+        "-preset", "medium", "-crf", "20", "-g", str(fps), "-bf", "0",
+        "-c:a", "aac", "-b:a", "128k", "-ac", "2",
         "-movflags", "+faststart",
         str(cami_mp4),
     ]
     proces = subprocess.Popen(ordre, stdin=subprocess.PIPE)
     try:
-        for i in range(int(DURADA * FPS)):
-            proces.stdin.write(_fotograma(fons, elements, i / FPS).tobytes())
+        for fotograma in fotogrames:
+            proces.stdin.write(fotograma.tobytes())
     finally:
         proces.stdin.close()
-    if proces.wait() != 0:
-        raise RuntimeError("ffmpeg ha fallat generant la story")
+        codi = proces.wait()
+    if codi != 0:
+        raise RuntimeError("ffmpeg ha fallat generant el vídeo")
+
+
+def generar_story_video(foto, dia, cami_mp4, game_url=None):
+    fons = estil.fons((AMPLADA, ALCADA))
+    elements = _escena(foto, dia, game_url)
+    codifica_mp4((_fotograma(fons, elements, i / FPS) for i in range(int(DURADA * FPS))), cami_mp4, FPS)

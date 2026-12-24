@@ -5,9 +5,12 @@ Fa servir l'API oficial d'Instagram (mai usuari i contrasenya).
 Ordres:
   python post_instagram.py preparar  --sortida out/
       Genera out/post-AAAA-MM-DD.jpg (4:5), la story animada out/story-AAAA-MM-DD.mp4,
-      una story fixa de reserva out/story-AAAA-MM-DD.jpg (9:16) i out/dia.json.
+      una story fixa de reserva out/story-AAAA-MM-DD.jpg (9:16), el Reel
+      out/reel-AAAA-MM-DD.mp4 i out/dia.json.
   python post_instagram.py publicar  --url-base https://.../ --dir out/
       Publica el post i la story a partir de les imatges ja penjades a url-base.
+  python post_instagram.py publicar-reel --url-base https://.../ --dir out/
+      Publica el Reel, si avui encara no hi és. Amb --forcar no ho comprova.
   python post_instagram.py renovar-token --sortida fitxer
       Renova el token de llarga durada (60 dies) i el desa al fitxer.
 
@@ -24,6 +27,7 @@ import json
 import os
 import sys
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -33,6 +37,7 @@ from PIL import Image, ImageOps
 import estil
 
 from pilot_del_dia import dia_del_joc, obtenir_pilot_del_dia
+from reel_instagram import PORTADA_MS, generar_reel, text_reel
 from story_animada import generar_story_imatge, generar_story_video
 
 BASE_DIR = Path(__file__).parent
@@ -112,6 +117,17 @@ def preparar(sortida):
         print(f"::warning::No s'ha pogut generar la story animada: {e}")
         story_video = None
 
+    # Reel. Si no es pot generar, el post i la story es publiquen igualment.
+    reel = f"reel-{dia.isoformat()}.mp4"
+    try:
+        bios = pd.read_csv(BASE_DIR / "bios.csv", sep=";")
+        bio = bios[bios["id"] == pilot["id"]]
+        generar_reel(foto, pilot, bio.iloc[0] if len(bio) else None, sortida / reel, game_url)
+    except Exception as e:
+        print(f"::warning::No s'ha pogut generar el Reel: {e}")
+        reel = None
+    ahir = obtenir_pilot_del_dia(pilots, dia - timedelta(days=1))
+
     info = {
         "dia": dia.isoformat(),
         "pilot_id": int(pilot["id"]),
@@ -119,6 +135,8 @@ def preparar(sortida):
         "story": story,
         "story_video": story_video,
         "caption": text_post(game_url),
+        "reel": reel,
+        "reel_caption": text_reel(dia, ahir["name"], game_url),
     }
     (sortida / "dia.json").write_text(json.dumps(info, ensure_ascii=False, indent=2))
     print(f"Dia {info['dia']}: imatges preparades a {sortida}")
@@ -165,8 +183,8 @@ class Instagram:
             time.sleep(10)
         raise ErrorInstagram("Instagram ha trigat massa a processar el contingut.")
 
-    def publica_video_local(self, cami, **params):
-        """Penja un vídeo directament (sense URL pública) i el publica."""
+    def _puja_video(self, cami, **params):
+        """Penja un vídeo directament (sense URL pública) i torna el contenidor."""
         contenidor = self._crida("POST", f"{self.ig_id}/media", upload_type="resumable", **params)["id"]
         dades = Path(cami).read_bytes()
         r = requests.post(
@@ -178,8 +196,36 @@ class Instagram:
         if not r.ok:
             print(f"Error {r.status_code} penjant el vídeo: {r.text}")
             r.raise_for_status()
-        self._espera(contenidor)
+        return contenidor
+
+    def publica_video(self, cami, url, intents=3, **params):
+        """Publica un vídeo i ho torna a provar si Instagram en rebutja la pujada.
+
+        La pujada directa falla alguns dies amb un "ProcessingFailedError" que no
+        depèn del vídeo. Cada intent fa servir un contenidor nou i l'últim passa la
+        URL pública en lloc de pujar el fitxer. Un error al pas final de publicar
+        no es reintenta, perquè el vídeo podria haver sortit igualment.
+        """
+        for intent in range(1, intents + 1):
+            try:
+                if self.host == "https://graph.facebook.com" and intent < intents:
+                    contenidor = self._puja_video(cami, **params)
+                else:
+                    contenidor = self._crida("POST", f"{self.ig_id}/media", video_url=url, **params)["id"]
+                self._espera(contenidor)
+                break
+            except (ErrorInstagram, requests.RequestException) as e:
+                if intent == intents:
+                    raise
+                print(f"Intent {intent} de {intents} fallit ({type(e).__name__}). Ho torno a provar.")
+                time.sleep(20 * intent)
         return self._crida("POST", f"{self.ig_id}/media_publish", creation_id=contenidor)["id"]
+
+    def reel_ja_publicat(self, text):
+        """Diu si entre les últimes publicacions ja hi ha un Reel amb aquest text."""
+        dades = self._crida("GET", f"{self.ig_id}/media", fields="caption,media_product_type", limit=15)
+        return any(m.get("media_product_type") == "REELS" and (m.get("caption") or "").strip() == text.strip()
+                   for m in dades.get("data", []))
 
     def publica(self, **params):
         contenidor = self._crida("POST", f"{self.ig_id}/media", **params)["id"]
@@ -187,11 +233,30 @@ class Instagram:
         return self._crida("POST", f"{self.ig_id}/media_publish", creation_id=contenidor)["id"]
 
 
-def publicar(url_base, directori):
+def _connecta():
     token = os.getenv("IG_ACCESS_TOKEN")
     if not token:
         sys.exit("Falta el secret IG_ACCESS_TOKEN.")
-    ig = Instagram(token, os.getenv("IG_BUSINESS_ID") or None)
+    return Instagram(token, os.getenv("IG_BUSINESS_ID") or None)
+
+
+def publicar_reel(url_base, directori, forcar=False):
+    ig = _connecta()
+    info = json.loads((Path(directori) / "dia.json").read_text())
+    if not info.get("reel"):
+        sys.exit("Avui no s'ha pogut generar el Reel.")
+    if not forcar and ig.reel_ja_publicat(info["reel_caption"]):
+        print("El Reel d'avui ja és a Instagram. No el torno a publicar.")
+        return
+    reel_id = ig.publica_video(
+        Path(directori) / info["reel"], url_base.rstrip("/") + "/" + info["reel"],
+        media_type="REELS", caption=info["reel_caption"], share_to_feed="true", thumb_offset=PORTADA_MS,
+    )
+    print(f"Reel publicat: {reel_id}")
+
+
+def publicar(url_base, directori):
+    ig = _connecta()
     info = json.loads((Path(directori) / "dia.json").read_text())
     url_base = url_base.rstrip("/") + "/"
 
@@ -199,14 +264,11 @@ def publicar(url_base, directori):
     print(f"Post publicat: {post_id}")
     if info.get("story_video"):
         try:
-            if ig.host == "https://graph.facebook.com":
-                story_id = ig.publica_video_local(Path(directori) / info["story_video"],
-                                                  media_type="STORIES")
-            else:
-                story_id = ig.publica(video_url=url_base + info["story_video"], media_type="STORIES")
+            story_id = ig.publica_video(Path(directori) / info["story_video"],
+                                        url_base + info["story_video"], media_type="STORIES")
             print(f"Story animada publicada: {story_id}")
             return
-        except (ErrorInstagram, requests.HTTPError) as e:
+        except (ErrorInstagram, requests.RequestException) as e:
             print(f"::warning::La story animada ha fallat ({e}). Publico la imatge fixa.")
     story_id = ig.publica(image_url=url_base + info["story"], media_type="STORIES")
     print(f"Story publicada: {story_id}")
@@ -243,6 +305,10 @@ if __name__ == "__main__":
     p = sub.add_parser("publicar")
     p.add_argument("--url-base", required=True)
     p.add_argument("--dir", default="out")
+    p = sub.add_parser("publicar-reel")
+    p.add_argument("--url-base", required=True)
+    p.add_argument("--dir", default="out")
+    p.add_argument("--forcar", action="store_true")
     p = sub.add_parser("renovar-token")
     p.add_argument("--sortida", required=True)
     args = parser.parse_args()
@@ -251,5 +317,7 @@ if __name__ == "__main__":
         preparar(args.sortida)
     elif args.ordre == "publicar":
         publicar(args.url_base, args.dir)
+    elif args.ordre == "publicar-reel":
+        publicar_reel(args.url_base, args.dir, args.forcar)
     else:
         renovar_token(args.sortida)
