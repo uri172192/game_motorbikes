@@ -53,11 +53,23 @@ jobs:
           DIA=$(python -c "from pilot_del_dia import dia_del_joc; print(dia_del_joc())")
           echo "dia=$DIA" >> "$GITHUB_OUTPUT"
           ANTERIOR=""
+          REEL_ANTERIOR=""
           if git fetch --depth=1 origin "$BRANCA_IMATGES" 2>/dev/null; then
             ANTERIOR=$(git show FETCH_HEAD:publicat.txt 2>/dev/null || true)
+            REEL_ANTERIOR=$(git show FETCH_HEAD:reel.txt 2>/dev/null || true)
           fi
-          if [ "$ANTERIOR" = "$DIA" ] && [ "${{ inputs.forcar }}" != "true" ]; then
-            echo "Avui ($DIA) ja s'ha publicat. No fem res."
+          # El post amb la story i el Reel es marquen per separat: si només falla
+          # el Reel, l'execució següent torna a provar el Reel i prou.
+          FET=false
+          REEL_FET=false
+          if [ "${{ inputs.forcar }}" != "true" ]; then
+            if [ "$ANTERIOR" = "$DIA" ]; then FET=true; fi
+            if [ "$REEL_ANTERIOR" = "$DIA" ]; then REEL_FET=true; fi
+          fi
+          echo "Dia $DIA. Post i story publicats: $FET. Reel publicat: $REEL_FET."
+          echo "post_fet=$FET" >> "$GITHUB_OUTPUT"
+          echo "reel_fet=$REEL_FET" >> "$GITHUB_OUTPUT"
+          if [ "$FET" = "true" ] && [ "$REEL_FET" = "true" ]; then
             echo "saltar=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -80,13 +92,17 @@ jobs:
           git init -q -b "$BRANCA_IMATGES"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # La branca es refà de nou: conserva la marca del que ja s'ha publicat avui.
+          if [ "${{ steps.estat.outputs.post_fet }}" = "true" ]; then
+            echo "${{ steps.estat.outputs.dia }}" > publicat.txt
+          fi
           git add -A
           git commit -qm "Imatges d'Instagram del ${{ steps.estat.outputs.dia }}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:$BRANCA_IMATGES"
           sleep 15  # dona temps perquè raw.githubusercontent.com les serveixi
 
       - name: Publicar post i story
-        if: steps.estat.outputs.saltar != 'true'
+        if: steps.estat.outputs.post_fet == 'false'
         env:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           IG_BUSINESS_ID: ${{ secrets.IG_BUSINESS_ID }}
@@ -95,12 +111,31 @@ jobs:
             --url-base "https://raw.githubusercontent.com/${{ github.repository }}/$BRANCA_IMATGES/"
 
       - name: Marcar el dia com a publicat
-        if: steps.estat.outputs.saltar != 'true'
+        if: steps.estat.outputs.post_fet == 'false'
         run: |
           cd out
           echo "${{ steps.estat.outputs.dia }}" > publicat.txt
           git add publicat.txt
           git commit -qm "Publicat el ${{ steps.estat.outputs.dia }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:$BRANCA_IMATGES"
+
+      - name: Publicar el Reel
+        if: steps.estat.outputs.reel_fet == 'false'
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_BUSINESS_ID: ${{ secrets.IG_BUSINESS_ID }}
+        run: |
+          python post_instagram.py publicar-reel --dir out \
+            --url-base "https://raw.githubusercontent.com/${{ github.repository }}/$BRANCA_IMATGES/" \
+            ${{ inputs.forcar && '--forcar' || '' }}
+
+      - name: Marcar el Reel com a publicat
+        if: steps.estat.outputs.reel_fet == 'false'
+        run: |
+          cd out
+          echo "${{ steps.estat.outputs.dia }}" > reel.txt
+          git add reel.txt
+          git commit -qm "Reel publicat el ${{ steps.estat.outputs.dia }}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:$BRANCA_IMATGES"
 
       - name: Renovar el token (caduca cada 60 dies)
