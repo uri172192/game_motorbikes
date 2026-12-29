@@ -3,11 +3,11 @@
 Cada dia a les 08:30 (09:30 a l'estiu) el workflow **Instagram Post Bot**:
 
 1. Calcula el pilot del dia amb la mateixa lògica que el joc (`pilot_del_dia.py`).
-2. Genera el post (imatge 4:5, 1080×1350) i la story animada (vídeo 9:16 de 9 segons, en català i anglès, on els elements apareixen un darrere l'altre), amb l'estil "dorsal" groc i negre (fonts Bungee i Rajdhani, a `fonts/`). Si el vídeo falla, publica la story com a imatge fixa.
-3. Genera el Reel (vídeo 9:16 de 10 segons, `reel_instagram.py`): la foto comença molt ampliada i es va obrint mentre surten les pistes (una frase de `bios.csv` sense el nom del pilot, i les inicials) i un compte enrere. No diu el nom: la resposta surt l'endemà, al text del Reel següent.
+2. Genera el Reel (vídeo 9:16 de 10 segons, `reel_instagram.py`): la foto comença molt ampliada i es va obrint mentre surten les pistes (una frase de `bios.csv` sense el nom del pilot, i les inicials) i un compte enrere. No diu el nom: la resposta surt l'endemà, al text del Reel següent.
+3. Genera la story animada (vídeo 9:16 de 9 segons, en català i anglès, on els elements apareixen un darrere l'altre), amb l'estil "dorsal" groc i negre (fonts Bungee i Rajdhani, a `fonts/`). Si el vídeo falla, publica la story com a imatge fixa.
 4. Les penja a la branca `instagram-media` perquè tinguin una URL pública.
-5. Publica el post (amb el text en anglès, català i castellà) i la story.
-6. Publica el Reel, també al feed. Es marca a part del post: si només falla el Reel, l'execució següent torna a provar el Reel i prou. Abans de publicar-lo mira si ja és al compte, per no repetir-lo.
+5. Publica el Reel, també al feed. Si Instagram el rebutja tots tres cops, publica en el seu lloc la foto (imatge 4:5, 1080×1350) amb el mateix text. Abans de publicar mira si el d'avui ja és al compte, per no repetir-lo.
+6. Publica la story. Es marca a part del Reel: si només falla un dels dos, l'execució següent torna a provar aquest i prou.
 7. Renova el token d'accés perquè no caduqui.
 
 Alguns dies Instagram rebutja la pujada d'un vídeo sense motiu aparent. El bot ho prova fins a tres vegades, tant amb la story com amb el Reel.
@@ -42,7 +42,7 @@ A GitHub: **Settings → Secrets and variables → Actions → New repository se
 
 `IG_BUSINESS_ID` no cal amb aquest mètode. Només és necessari si fas servir un token de Facebook (`EAA...`) en lloc d'un d'Instagram.
 
-L'enllaç del joc (https://motoguess.streamlit.app) surt al text del post i a la story. Per canviar-lo, crea la variable `GAME_URL` a la pestanya **Variables**.
+L'enllaç del joc (https://motoguess.streamlit.app) surt al text del Reel, al vídeo i a la story. Per canviar-lo, crea la variable `GAME_URL` a la pestanya **Variables**.
 
 **No enganxis mai el token en un xat, un issue ni un fitxer del repo.**
 

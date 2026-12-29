@@ -1,16 +1,17 @@
-"""Bot d'Instagram: publica la foto del pilot del dia com a post i com a story.
+"""Bot d'Instagram: publica el pilot del dia com a Reel i com a story.
 
 Fa servir l'API oficial d'Instagram (mai usuari i contrasenya).
 
 Ordres:
   python post_instagram.py preparar  --sortida out/
-      Genera out/post-AAAA-MM-DD.jpg (4:5), la story animada out/story-AAAA-MM-DD.mp4,
-      una story fixa de reserva out/story-AAAA-MM-DD.jpg (9:16), el Reel
-      out/reel-AAAA-MM-DD.mp4 i out/dia.json.
-  python post_instagram.py publicar  --url-base https://.../ --dir out/
-      Publica el post i la story a partir de les imatges ja penjades a url-base.
+      Genera el Reel out/reel-AAAA-MM-DD.mp4, la foto de reserva
+      out/post-AAAA-MM-DD.jpg (4:5), la story animada out/story-AAAA-MM-DD.mp4,
+      una story fixa de reserva out/story-AAAA-MM-DD.jpg (9:16) i out/dia.json.
   python post_instagram.py publicar-reel --url-base https://.../ --dir out/
-      Publica el Reel, si avui encara no hi és. Amb --forcar no ho comprova.
+      Publica el Reel, si avui encara no hi és. Si Instagram el rebutja, publica
+      la foto. Amb --forcar no comprova si ja hi és.
+  python post_instagram.py publicar-story --url-base https://.../ --dir out/
+      Publica la story a partir dels fitxers ja penjats a url-base.
   python post_instagram.py renovar-token --sortida fitxer
       Renova el token de llarga durada (60 dies) i el desa al fitxer.
 
@@ -75,25 +76,6 @@ def generar_post(foto, dia):
     return img.convert("RGB")
 
 
-def text_post(game_url=None):
-    joc = f"\n🎮 Play / Juga / Juega: {game_url}\n" if game_url else "\n🎮 Link in bio!\n"
-    return (
-        "🏍️ RIDER OF THE DAY\n\n"
-        "Do you know which rider it is?\n"
-        "👇 Comment below!\n\n"
-        "--------------------------\n"
-        "🏍️ PILOT DEL DIA\n\n"
-        "Saps quin pilot és?\n"
-        "👇 Respon als comentaris!\n\n"
-        "--------------------------\n"
-        "🏍️ PILOTO DEL DÍA\n\n"
-        "¿Sabes qué piloto es?\n"
-        "👇 ¡Déjalo en comentarios!\n"
-        f"{joc}\n"
-        "#MotoGP #SBK #moto #riders #motorbikes #PilotDelDia"
-    )
-
-
 def preparar(sortida):
     sortida = Path(sortida)
     sortida.mkdir(parents=True, exist_ok=True)
@@ -117,7 +99,7 @@ def preparar(sortida):
         print(f"::warning::No s'ha pogut generar la story animada: {e}")
         story_video = None
 
-    # Reel. Si no es pot generar, el post i la story es publiquen igualment.
+    # Reel. Si no es pot generar, es publicarà la foto.
     reel = f"reel-{dia.isoformat()}.mp4"
     try:
         bios = pd.read_csv(BASE_DIR / "bios.csv", sep=";")
@@ -134,9 +116,8 @@ def preparar(sortida):
         "post": post,
         "story": story,
         "story_video": story_video,
-        "caption": text_post(game_url),
         "reel": reel,
-        "reel_caption": text_reel(dia, ahir["name"], game_url),
+        "caption": text_reel(dia, ahir["name"], game_url),
     }
     (sortida / "dia.json").write_text(json.dumps(info, ensure_ascii=False, indent=2))
     print(f"Dia {info['dia']}: imatges preparades a {sortida}")
@@ -221,11 +202,10 @@ class Instagram:
                 time.sleep(20 * intent)
         return self._crida("POST", f"{self.ig_id}/media_publish", creation_id=contenidor)["id"]
 
-    def reel_ja_publicat(self, text):
-        """Diu si entre les últimes publicacions ja hi ha un Reel amb aquest text."""
-        dades = self._crida("GET", f"{self.ig_id}/media", fields="caption,media_product_type", limit=15)
-        return any(m.get("media_product_type") == "REELS" and (m.get("caption") or "").strip() == text.strip()
-                   for m in dades.get("data", []))
+    def ja_publicat(self, text):
+        """Diu si entre les últimes publicacions ja n'hi ha una amb aquest text (porta la data)."""
+        dades = self._crida("GET", f"{self.ig_id}/media", fields="caption", limit=15)
+        return any((m.get("caption") or "").strip() == text.strip() for m in dades.get("data", []))
 
     def publica(self, **params):
         contenidor = self._crida("POST", f"{self.ig_id}/media", **params)["id"]
@@ -243,25 +223,35 @@ def _connecta():
 def publicar_reel(url_base, directori, forcar=False):
     ig = _connecta()
     info = json.loads((Path(directori) / "dia.json").read_text())
-    if not info.get("reel"):
-        sys.exit("Avui no s'ha pogut generar el Reel.")
-    if not forcar and ig.reel_ja_publicat(info["reel_caption"]):
-        print("El Reel d'avui ja és a Instagram. No el torno a publicar.")
+    url_base = url_base.rstrip("/") + "/"
+    text = info["caption"]
+    if not forcar and ig.ja_publicat(text):
+        print("El pilot d'avui ja és a Instagram. No el torno a publicar.")
         return
-    reel_id = ig.publica_video(
-        Path(directori) / info["reel"], url_base.rstrip("/") + "/" + info["reel"],
-        media_type="REELS", caption=info["reel_caption"], share_to_feed="true", thumb_offset=PORTADA_MS,
-    )
-    print(f"Reel publicat: {reel_id}")
+    if info.get("reel"):
+        try:
+            reel_id = ig.publica_video(
+                Path(directori) / info["reel"], url_base + info["reel"],
+                media_type="REELS", caption=text, share_to_feed="true", thumb_offset=PORTADA_MS,
+            )
+            print(f"Reel publicat: {reel_id}")
+            return
+        except (ErrorInstagram, requests.RequestException) as e:
+            print(f"::warning::El Reel ha fallat ({e}). Publico la foto.")
+        # Si l'error ha arribat al pas final, el Reel pot haver sortit igualment.
+        time.sleep(30)
+        if not forcar and ig.ja_publicat(text):
+            print("El Reel ha acabat sortint. No cal publicar la foto.")
+            return
+    post_id = ig.publica(image_url=url_base + info["post"], caption=text)
+    print(f"Foto publicada: {post_id}")
 
 
-def publicar(url_base, directori):
+def publicar_story(url_base, directori):
     ig = _connecta()
     info = json.loads((Path(directori) / "dia.json").read_text())
     url_base = url_base.rstrip("/") + "/"
 
-    post_id = ig.publica(image_url=url_base + info["post"], caption=info["caption"])
-    print(f"Post publicat: {post_id}")
     if info.get("story_video"):
         try:
             story_id = ig.publica_video(Path(directori) / info["story_video"],
@@ -302,7 +292,7 @@ if __name__ == "__main__":
     sub = parser.add_subparsers(dest="ordre", required=True)
     p = sub.add_parser("preparar")
     p.add_argument("--sortida", default="out")
-    p = sub.add_parser("publicar")
+    p = sub.add_parser("publicar-story")
     p.add_argument("--url-base", required=True)
     p.add_argument("--dir", default="out")
     p = sub.add_parser("publicar-reel")
@@ -315,8 +305,8 @@ if __name__ == "__main__":
 
     if args.ordre == "preparar":
         preparar(args.sortida)
-    elif args.ordre == "publicar":
-        publicar(args.url_base, args.dir)
+    elif args.ordre == "publicar-story":
+        publicar_story(args.url_base, args.dir)
     elif args.ordre == "publicar-reel":
         publicar_reel(args.url_base, args.dir, args.forcar)
     else:
